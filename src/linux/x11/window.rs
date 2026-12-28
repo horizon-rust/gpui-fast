@@ -498,13 +498,19 @@ impl X11WindowState {
 
         let visual_set = find_visuals(xcb, x_screen_index);
 
-        let visual = match visual_set.transparent {
-            Some(visual) => visual,
-            None => {
-                log::warn!("Unable to find a transparent visual",);
-                visual_set.inherit
-            }
-        };
+        // Horizon #30272: Mesa 23 lavapipe presents black frames to an ARGB
+        // window without a compositor. A window manager alone cannot blend it.
+        // The compositing manager selection is indexed by screen, not root XID.
+        let selection = format!("_NET_WM_CM_S{x_screen_index}");
+        let atom = xcb.intern_atom(true, selection.as_bytes())?.reply()?.atom;
+        let composited = atom != x11rb::NONE
+            && xcb.get_selection_owner(atom)?.reply()?.owner != x11rb::NONE;
+        let visual = if composited {
+            visual_set.transparent
+        } else {
+            visual_set.opaque
+        }
+        .unwrap_or(visual_set.inherit);
         log::info!("Using {:?}", visual);
 
         let colormap = if visual.colormap != 0 {
